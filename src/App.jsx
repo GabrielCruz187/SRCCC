@@ -1182,7 +1182,7 @@ function Financeiro({ T, finTab, setFinTab, notify, openModal }) {
                 <tr><td>Dependente de 14 a 27 anos</td><td>R$ 55,12</td></tr>
                 <tr><td>Dependente (pais) até 60 anos</td><td>R$ 73,49</td></tr>
                 <tr><td>Dependente 70 anos ou mais</td><td>R$ 36,74</td></tr>
-                <tr><td>Carteira (emissão/3ª via)</td><td>R$ 20,90</td></tr>
+                <tr><td>Carteiras (emissão/2ª via)</td><td>R$ 20,90</td></tr>
                 <tr><td>Reinclusão de dependente</td><td>R$ 392,62</td></tr>
                 <tr><td>Joia de admissão</td><td>Conforme suas categorias</td></tr>
               </tbody>
