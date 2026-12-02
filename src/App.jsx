@@ -948,6 +948,213 @@ function CobrancaAutomatica({ T, notify }) {
   );
 }
 
+// ---------------- ORÇAMENTO ANUAL ----------------
+const MESES_ABR = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+const MESES_REAIS = 9; // dados lançados de Jan a Set
+const brl0 = (v) => "R$ " + Math.round(v).toLocaleString("pt-BR");
+const ORC_RECEITAS = [
+  { id: "r-mens", nome: "Mensalidades", orcado: 49000, ytd: 36400 },
+  { id: "r-taxas", nome: "Taxas de uso de espaços", orcado: 5800, ytd: 4200 },
+  { id: "r-bar", nome: "Resultado do bar", orcado: 4200, ytd: 2900 },
+  { id: "r-cotas", nome: "Integralização de cotas", orcado: 4560, ytd: 3380 },
+  { id: "r-outras", nome: "Outras entradas", orcado: 1000, ytd: 900 },
+];
+const ORC_DESP_ORCADO = {
+  "Salários": 25000, "Energia Elétrica": 5200, "Material de Consumo": 5000, "Tratamento Piscina": 3600,
+  "Manutenção de Bens": 4200, "Devolução cota capital": 3000, "Escritório Contábil": 2000, "Tarifas Bancárias": 1400,
+  "Internet": 1500, "Despesas Diversas": 1200, "Seguros": 800,
+};
+const ORC_LINHAS = [
+  ...ORC_RECEITAS.map((l) => ({ ...l, tipo: "receita" })),
+  ...despesaCategorias.map((d) => ({ id: "d-" + d.name, nome: d.name, orcado: ORC_DESP_ORCADO[d.name], ytd: d.v, tipo: "despesa" })),
+];
+// distribui o acumulado do ano pelos 9 meses lançados (variação determinística)
+const ORC_REAIS = Object.fromEntries(ORC_LINHAS.map((l, idx) => {
+  const w = Array.from({ length: MESES_REAIS }, (_, m) => 1 + 0.15 * Math.sin((m + 1) * (idx + 2) * 0.9));
+  const soma = w.reduce((a, b) => a + b, 0);
+  return [l.id, w.map((x) => (l.ytd * x) / soma)];
+}));
+const ORC_INICIAL = Object.fromEntries(ORC_LINHAS.map((l) => [l.id, l.orcado]));
+const somaN = (arr, n) => arr.slice(0, n).reduce((a, b) => a + b, 0);
+
+function statusOrcamento(tipo, orc, proj) {
+  if (orc <= 0) return { k: "ok", tone: "neutral", label: "Sem orçamento" };
+  const r = proj / orc;
+  if (tipo === "despesa") {
+    if (r > 1.05) return { k: "baixo", tone: "bad", label: "Estouro projetado" };
+    if (r > 0.95) return { k: "atencao", tone: "warn", label: "No limite" };
+    return { k: "ok", tone: "ok", label: "Dentro do orçado" };
+  }
+  if (r < 0.9) return { k: "baixo", tone: "bad", label: "Abaixo da meta" };
+  if (r < 0.97) return { k: "atencao", tone: "warn", label: "Atenção" };
+  return { k: "ok", tone: "ok", label: "No ritmo" };
+}
+
+function OrcamentoAnual({ T, notify }) {
+  const [orc, setOrc] = useState(ORC_INICIAL);
+  const [mesRef, setMesRef] = useState(MESES_REAIS - 1);
+  const [serie, setSerie] = useState("despesa");
+  const n = mesRef + 1;
+
+  const rows = ORC_LINHAS.map((l) => {
+    const orcado = orc[l.id];
+    const real = somaN(ORC_REAIS[l.id], n);
+    const proj = (real / n) * 12;
+    return { ...l, orcado, real, proj, pct: orcado > 0 ? (real / orcado) * 100 : 0, desvio: proj - orcado, st: statusOrcamento(l.tipo, orcado, proj) };
+  });
+  const grupo = (tipo) => rows.filter((r) => r.tipo === tipo);
+  const tot = (tipo) => {
+    const g = grupo(tipo);
+    const orcado = g.reduce((s, r) => s + r.orcado, 0);
+    const real = g.reduce((s, r) => s + r.real, 0);
+    const proj = g.reduce((s, r) => s + r.proj, 0);
+    return { orcado, real, proj, pct: orcado > 0 ? (real / orcado) * 100 : 0, desvio: proj - orcado, st: statusOrcamento(tipo, orcado, proj) };
+  };
+  const tR = tot("receita");
+  const tD = tot("despesa");
+  const resultadoOrcado = tR.orcado - tD.orcado;
+  const resultadoProj = tR.proj - tD.proj;
+  const alertas = rows.filter((r) => r.st.k !== "ok" && r.st.tone !== "neutral").sort((a, b) => (a.st.k === "baixo" ? 0 : 1) - (b.st.k === "baixo" ? 0 : 1));
+  const ritmo = (n / 12) * 100;
+
+  const linhasSerie = grupo(serie);
+  const orcMensal = linhasSerie.reduce((s, r) => s + r.orcado, 0) / 12;
+  const mediaReal = linhasSerie.reduce((s, r) => s + r.real, 0) / n;
+  const dadosGrafico = MESES_ABR.map((m, i) => ({
+    m,
+    real: i <= mesRef ? Math.round(linhasSerie.reduce((s, r) => s + ORC_REAIS[r.id][i], 0)) : null,
+    proj: i > mesRef ? Math.round(mediaReal) : null,
+    orc: Math.round(orcMensal),
+  }));
+  const corSerie = serie === "receita" ? T.green : T.red;
+  const fmtR = (v) => "R$ " + v.toLocaleString("pt-BR", { maximumFractionDigits: 0 });
+
+  function editar(id, valor) { setOrc((o) => ({ ...o, [id]: Math.max(0, Number(valor) || 0) })); }
+  function restaurar() { setOrc(ORC_INICIAL); notify("Orçamento restaurado para os valores aprovados", "ok"); }
+  function exportar() {
+    try {
+      const num = (v) => v.toFixed(2).replace(".", ",");
+      const linhas = [["Tipo", "Categoria", "Orçado (ano)", "Realizado", "Projeção (ano)", "Desvio", "Status"].join(";")]
+        .concat(rows.map((r) => [r.tipo, r.nome, num(r.orcado), num(r.real), num(r.proj), num(r.desvio), r.st.label].join(";")));
+      const blob = new Blob(["﻿" + linhas.join("\n")], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "orcamento-2026.csv"; a.click();
+      URL.revokeObjectURL(url);
+      notify("Planilha do orçamento exportada", "ok");
+    } catch { notify("Não foi possível exportar", "warn"); }
+  }
+
+  function tabela(tipo, titulo, total) {
+    const g = grupo(tipo);
+    const ruimPositivo = tipo === "despesa";
+    return (
+      <Card title={titulo} style={{ padding: 0 }}>
+        <TableWrap>
+          <table>
+            <thead><tr><th>Categoria</th><th style={{ minWidth: 130 }}>Orçado no ano</th><th>Realizado</th><th style={{ minWidth: 160 }}>{tipo === "despesa" ? "Consumido" : "Atingido"}</th><th>Projeção do ano</th><th>Desvio</th><th>Status</th></tr></thead>
+            <tbody>
+              {g.map((r) => (
+                <tr key={r.id}>
+                  <td className="row-name">{r.nome}</td>
+                  <td><label className="orc-field"><span>R$</span><input className="orc-input" type="number" min="0" step="100" value={r.orcado} onChange={(e) => editar(r.id, e.target.value)} aria-label={"Orçamento anual de " + r.nome} /></label></td>
+                  <td className="orc-num">{brl0(r.real)}</td>
+                  <td>
+                    <div className="orc-pct"><div className="est-bar" role="img" aria-label={Math.round(r.pct) + "% do orçamento"}>
+                      <span className={"est-fill " + r.st.k} style={{ width: Math.min(100, r.pct) + "%" }} />
+                      <span className="est-min" style={{ left: ritmo + "%" }} title={"Ritmo esperado: " + Math.round(ritmo) + "%"} />
+                    </div><b>{Math.round(r.pct)}%</b></div>
+                  </td>
+                  <td className="orc-num">{brl0(r.proj)}</td>
+                  <td className={"orc-num " + ((r.desvio > 0) === ruimPositivo && Math.abs(r.desvio) > r.orcado * 0.03 ? "neg" : "pos")}>{r.desvio > 0 ? "+" : "−"}{brl0(Math.abs(r.desvio))}</td>
+                  <td><Pill tone={r.st.tone} T={T}>{r.st.label}</Pill></td>
+                </tr>
+              ))}
+              <tr className="orc-total">
+                <td>Total</td><td className="orc-num">{brl0(total.orcado)}</td><td className="orc-num">{brl0(total.real)}</td>
+                <td><div className="orc-pct"><div className="est-bar"><span className={"est-fill " + total.st.k} style={{ width: Math.min(100, total.pct) + "%" }} /><span className="est-min" style={{ left: ritmo + "%" }} /></div><b>{Math.round(total.pct)}%</b></div></td>
+                <td className="orc-num">{brl0(total.proj)}</td>
+                <td className={"orc-num " + ((total.desvio > 0) === ruimPositivo ? "neg" : "pos")}>{total.desvio > 0 ? "+" : "−"}{brl0(Math.abs(total.desvio))}</td>
+                <td><Pill tone={total.st.tone} T={T}>{total.st.label}</Pill></td>
+              </tr>
+            </tbody>
+          </table>
+        </TableWrap>
+      </Card>
+    );
+  }
+
+  return (
+    <>
+      <div className="cob-stats">
+        <div className="cob-stat"><div className="label">Receita — realizado / orçado</div><div className="cob-num">{brl0(tR.real)}</div><div className="cob-hint">de {brl0(tR.orcado)} · {Math.round(tR.pct)}%</div></div>
+        <div className="cob-stat"><div className="label">Despesa — realizado / orçado</div><div className="cob-num">{brl0(tD.real)}</div><div className="cob-hint">de {brl0(tD.orcado)} · {Math.round(tD.pct)}%</div></div>
+        <div className="cob-stat"><div className="label">Resultado orçado</div><div className="cob-num" style={{ color: resultadoOrcado < 0 ? "var(--red)" : undefined }}>{resultadoOrcado < 0 ? "−" : ""}{brl0(Math.abs(resultadoOrcado))}</div><div className="cob-hint">receitas − despesas previstas</div></div>
+        <div className="cob-stat"><div className="label">Resultado projetado</div><div className="cob-num" style={{ color: resultadoProj < resultadoOrcado ? "var(--amber)" : "var(--ok)" }}>{resultadoProj < 0 ? "−" : ""}{brl0(Math.abs(resultadoProj))}</div><div className="cob-hint">{resultadoProj >= resultadoOrcado ? "acima" : "abaixo"} do orçado em {brl0(Math.abs(resultadoProj - resultadoOrcado))}</div></div>
+      </div>
+
+      <div className="toolbar">
+        <label className="cob-inline">Realizado até
+          <select className="cob-select" value={mesRef} onChange={(e) => setMesRef(Number(e.target.value))}>
+            {MESES_ABR.slice(0, MESES_REAIS).map((m, i) => <option key={m} value={i}>{m}/2026</option>)}
+          </select>
+        </label>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button className="btn-ghost" onClick={restaurar}>Restaurar orçamento</button>
+          <button className="btn-ghost" onClick={exportar}><Download size={14} /> Exportar CSV</button>
+        </div>
+      </div>
+
+      <div className="grid-2">
+        <Card title="Orçado x realizado por mês" action={
+          <div className="seg" role="group" aria-label="Série do gráfico">
+            <button className={serie === "despesa" ? "on" : ""} aria-pressed={serie === "despesa"} onClick={() => setSerie("despesa")}>Despesas</button>
+            <button className={serie === "receita" ? "on" : ""} aria-pressed={serie === "receita"} onClick={() => setSerie("receita")}>Receitas</button>
+          </div>}>
+          <div style={{ width: "100%", height: 260 }}>
+            <ResponsiveContainer>
+              <ComposedChart data={dadosGrafico} margin={{ top: 10, right: 10, left: -8, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={T.border} vertical={false} />
+                <XAxis dataKey="m" tick={{ fontSize: 11, fill: T.textSoft }} axisLine={{ stroke: T.border }} tickLine={false} />
+                <YAxis tick={{ fontSize: 10.5, fill: T.textSoft }} axisLine={false} tickLine={false} width={46} tickFormatter={(v) => (v / 1000).toFixed(1) + "k"} />
+                <Tooltip formatter={(v, name) => [fmtR(v), name]} contentStyle={{ borderRadius: 10, border: "1px solid " + T.border, fontSize: 12.5, background: T.surface, color: T.text }} cursor={{ fill: T.surfaceAlt }} />
+                <Bar dataKey="real" name="Realizado" fill={corSerie} radius={[6, 6, 0, 0]} barSize={20} animationDuration={900} />
+                <Bar dataKey="proj" name="Projeção (média até aqui)" fill={corSerie} fillOpacity={0.3} radius={[6, 6, 0, 0]} barSize={20} animationDuration={900} />
+                <Line type="monotone" dataKey="orc" name="Orçado por mês" stroke={T.gold} strokeWidth={2.5} strokeDasharray="6 4" dot={false} animationDuration={1200} />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="cob-hint" style={{ marginTop: 6 }}>Barras claras são projeção: média mensal realizada até {MESES_ABR[mesRef]} repetida nos meses restantes. A linha dourada é o orçamento dividido por 12.</div>
+        </Card>
+
+        <Card title={"Pontos de atenção (" + alertas.length + ")"}>
+          {alertas.length === 0 ? (
+            <div className="cal-empty"><CheckCircle2 size={26} /><div>Tudo dentro do planejado</div><span>Nenhuma categoria fora do ritmo.</span></div>
+          ) : (
+            <ul className="orc-alerts">
+              {alertas.map((r) => (
+                <li key={r.id} className={r.st.k}>
+                  <ShieldAlert size={16} />
+                  <div>
+                    <b>{r.nome}</b>
+                    <span>{r.tipo === "despesa"
+                      ? "Projeção de " + brl0(r.proj) + " no ano, " + brl0(Math.abs(r.desvio)) + (r.desvio > 0 ? " acima" : " abaixo") + " do orçado. Já consumiu " + Math.round(r.pct) + "% com " + Math.round(ritmo) + "% do ano."
+                      : "Projeção de " + brl0(r.proj) + " no ano, " + brl0(Math.abs(r.desvio)) + (r.desvio < 0 ? " abaixo" : " acima") + " da meta. Atingiu " + Math.round(r.pct) + "% com " + Math.round(ritmo) + "% do ano."}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      {tabela("receita", "Receitas", tR)}
+      {tabela("despesa", "Despesas", tD)}
+      <div className="cob-hint" style={{ marginTop: -6 }}>Edite o valor orçado de cada categoria para simular cenários: tudo é recalculado na hora. A marca vertical nas barras indica o ritmo esperado do ano ({Math.round(ritmo)}%).</div>
+    </>
+  );
+}
+
 function Financeiro({ T, finTab, setFinTab, notify, openModal, consumoBar = [] }) {
   const totalBanco = bankAccounts.reduce((s, a) => s + a.saldo, 0);
   const [contasPagar, setContasPagar] = useState(initialContasPagar);
@@ -988,6 +1195,7 @@ function Financeiro({ T, finTab, setFinTab, notify, openModal, consumoBar = [] }
         <button className={"subtab" + (finTab === "despesas" ? " active" : "")} onClick={() => setFinTab("despesas")}>Despesas</button>
         <button className={"subtab" + (finTab === "inadimplencia" ? " active" : "")} onClick={() => setFinTab("inadimplencia")}>Inadimplência</button>
         <button className={"subtab" + (finTab === "cobranca" ? " active" : "")} onClick={() => setFinTab("cobranca")}>Cobrança automática</button>
+        <button className={"subtab" + (finTab === "orcamento" ? " active" : "")} onClick={() => setFinTab("orcamento")}>Orçamento anual</button>
         <button className={"subtab" + (finTab === "taxas" ? " active" : "")} onClick={() => setFinTab("taxas")}>Tabela de taxas</button>
       </div>
 
@@ -1180,6 +1388,8 @@ function Financeiro({ T, finTab, setFinTab, notify, openModal, consumoBar = [] }
       )}
 
       {finTab === "cobranca" && <CobrancaAutomatica T={T} notify={notify} />}
+
+      {finTab === "orcamento" && <OrcamentoAnual T={T} notify={notify} />}
 
       {finTab === "taxas" && (
         <Card title="Taxas e mensalidades vigentes">
@@ -3226,6 +3436,28 @@ tbody tr:hover td:first-child{ box-shadow:inset 3px 0 0 var(--gold); }
 .pdv-step button:disabled{ opacity:.4; cursor:not-allowed; }
 .comanda-detail td{ background:var(--surface-alt); padding:4px 18px 10px !important; }
 .comanda-detail:hover{ background:transparent !important; }
+
+/* ===== orçamento anual ===== */
+.orc-field{ display:inline-flex; align-items:center; gap:6px; padding:0 8px; border:1px solid var(--border); border-radius:10px; background:var(--surface-alt); transition:border-color .2s, box-shadow .2s, background .2s; }
+.orc-field:focus-within{ border-color:var(--green); background:var(--surface); box-shadow:var(--ring); }
+.orc-field span{ font-size:12px; color:var(--text-soft); font-weight:600; }
+.orc-input{ width:92px; border:none; background:transparent; outline:none; padding:8px 0; font:inherit; font-size:13.5px; font-weight:600; color:var(--text); font-variant-numeric:tabular-nums; text-align:right; }
+.orc-num{ font-variant-numeric:tabular-nums; white-space:nowrap; }
+.orc-num.neg{ color:var(--red); font-weight:600; }
+.orc-num.pos{ color:var(--ok); font-weight:600; }
+.orc-pct{ display:flex; align-items:center; gap:10px; }
+.orc-pct .est-bar{ flex:1; min-width:80px; }
+.orc-pct b{ font-size:12px; min-width:34px; text-align:right; font-variant-numeric:tabular-nums; }
+.orc-total td{ font-weight:700; background:var(--surface-alt); border-top:1px solid var(--border); }
+tbody tr.orc-total:hover{ background:var(--surface-alt); }
+.orc-alerts{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; max-height:300px; overflow-y:auto; }
+.orc-alerts li{ display:flex; gap:10px; padding:10px 12px; border-radius:12px; font-size:12.5px; line-height:1.45; }
+.orc-alerts li svg{ flex-shrink:0; margin-top:2px; }
+.orc-alerts li b{ display:block; font-size:13.5px; }
+.orc-alerts li span{ color:var(--text-soft); }
+.orc-alerts li.baixo{ background:var(--red-bg); color:var(--red); }
+.orc-alerts li.atencao{ background:var(--amber-bg); color:var(--amber); }
+.orc-alerts li.baixo b, .orc-alerts li.atencao b{ color:inherit; }
 
 @media (prefers-reduced-motion: reduce){
   .login-card{ transform:none !important; }
