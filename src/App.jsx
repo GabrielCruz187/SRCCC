@@ -248,6 +248,10 @@ export default function SRCCCApp() {
   const [socioTab, setSocioTab] = useState("titulares");
   const [finTab, setFinTab] = useState("mensalidades");
   const [barTab, setBarTab] = useState("comandas");
+  const [estoque, setEstoque] = useState(initialEstoque);
+  const [movs, setMovs] = useState(initialMovs);
+  const [comandas, setComandas] = useState(initialComandas);
+  const [faturamentoExtra, setFaturamentoExtra] = useState(0);
   const [patTab, setPatTab] = useState("ativos");
   const [comTab, setComTab] = useState("mural");
   const [docTab, setDocTab] = useState("atas");
@@ -428,13 +432,13 @@ export default function SRCCCApp() {
             <div className="content" key={view}>
               {view === "dashboard" && <Dashboard T={T} goTo={goTo} statusData={statusData} activePie={activePie} setActivePie={setActivePie} />}
               {view === "socios" && <Socios T={T} socioTab={socioTab} setSocioTab={setSocioTab} openModal={setModal} />}
-              {view === "financeiro" && <Financeiro T={T} finTab={finTab} setFinTab={setFinTab} notify={notify} openModal={setModal} />}
+              {view === "financeiro" && <Financeiro T={T} finTab={finTab} setFinTab={setFinTab} notify={notify} openModal={setModal} consumoBar={comandas.filter((c) => c.status === "Lançada")} />}
               {view === "agenda" && <Agenda T={T} notify={notify} openModal={setModal} />}
               {view === "reservas" && <Reservas T={T} openModal={setModal} notify={notify} />}
               {view === "futebol" && <Futebol T={T} />}
               {view === "piscina" && <Piscina T={T} />}
               {view === "eventos" && <Eventos T={T} openModal={setModal} />}
-              {view === "bar" && <BarClube T={T} barTab={barTab} setBarTab={setBarTab} notify={notify} />}
+              {view === "bar" && <BarClube T={T} barTab={barTab} setBarTab={setBarTab} notify={notify} bar={{ estoque, setEstoque, movs, setMovs, comandas, setComandas, faturamentoExtra, setFaturamentoExtra }} />}
               {view === "patrimonio" && <Patrimonio T={T} patTab={patTab} setPatTab={setPatTab} openModal={setModal} />}
               {view === "comunicacao" && <Comunicacao T={T} comTab={comTab} setComTab={setComTab} notify={notify} />}
               {view === "documentos" && <Documentos T={T} docTab={docTab} setDocTab={setDocTab} notify={notify} />}
@@ -944,7 +948,7 @@ function CobrancaAutomatica({ T, notify }) {
   );
 }
 
-function Financeiro({ T, finTab, setFinTab, notify, openModal }) {
+function Financeiro({ T, finTab, setFinTab, notify, openModal, consumoBar = [] }) {
   const totalBanco = bankAccounts.reduce((s, a) => s + a.saldo, 0);
   const [contasPagar, setContasPagar] = useState(initialContasPagar);
   const [baixaTarget, setBaixaTarget] = useState(null);
@@ -1010,6 +1014,15 @@ function Financeiro({ T, finTab, setFinTab, notify, openModal }) {
               </table>
             </TableWrap>
           </Card>
+          {consumoBar.length > 0 && (
+            <Card title="Consumo do bar lançado nas mensalidades" action={<Pill tone="neutral" T={T}>{brl(consumoBar.reduce((sum, c) => sum + totalComanda(c), 0))}</Pill>}>
+              <ul className="simple-list">
+                {consumoBar.map((c) => (
+                  <li key={c.id}><span><span className="who">{c.socio}</span> <span className="meta">· comanda {c.id} · {qtdComanda(c)} itens</span></span><b>{brl(totalComanda(c))}</b></li>
+                ))}
+              </ul>
+            </Card>
+          )}
         </>
       )}
 
@@ -1622,8 +1635,7 @@ function statusEstoque(i) {
   return { k: "ok", tone: "ok", label: "OK" };
 }
 
-function EstoqueBar({ T, notify, estoque, setEstoque }) {
-  const [movs, setMovs] = useState(initialMovs);
+function EstoqueBar({ T, notify, estoque, setEstoque, movs, setMovs }) {
   const [busca, setBusca] = useState("");
   const [cat, setCat] = useState("Todas");
   const [soBaixo, setSoBaixo] = useState(false);
@@ -1803,15 +1815,110 @@ function EstoqueBar({ T, notify, estoque, setEstoque }) {
   );
 }
 
-function BarClube({ T, barTab, setBarTab, notify }) {
-  const [estoque, setEstoque] = useState(initialEstoque);
+// ---------------- BAR: PDV + COMANDAS ----------------
+const PDV_PRODUTOS = [
+  { pid: "cerveja", nome: "Cerveja", preco: 9, consome: [{ id: 1, qtd: 1 }] },
+  { pid: "refri", nome: "Refrigerante", preco: 6, consome: [{ id: 2, qtd: 1 }] },
+  { pid: "agua", nome: "Água", preco: 4, consome: [{ id: 3, qtd: 1 }] },
+  { pid: "coco", nome: "Água de coco", preco: 8, consome: [{ id: 4, qtd: 1 }] },
+  { pid: "espetinho", nome: "Espetinho", preco: 12, consome: [{ id: 7, qtd: 1 }, { id: 9, qtd: 0.05 }] },
+  { pid: "porcao", nome: "Porção fritas", preco: 22, consome: [{ id: 8, qtd: 0.4 }] },
+  { pid: "salgado", nome: "Salgado", preco: 8, consome: [{ id: 6, qtd: 1 }] },
+  { pid: "suco", nome: "Suco", preco: 7, consome: [{ id: 5, qtd: 0.15 }] },
+];
+const pdvProd = (pid) => PDV_PRODUTOS.find((p) => p.pid === pid);
+const it = (pid, qtd) => ({ pid, nome: pdvProd(pid).nome, qtd, preco: pdvProd(pid).preco });
+const initialComandas = [
+  { id: "#032", socio: "Rogério Antunes Silva", status: "Aberta", inadimplente: false, itens: [it("cerveja", 2), it("porcao", 1), it("suco", 1)] },
+  { id: "#033", socio: "João Pedro Bortoluzzi", status: "Aberta", inadimplente: false, itens: [it("cerveja", 2), it("espetinho", 2), it("porcao", 1), it("agua", 1)] },
+  { id: "#034", socio: "Fernando Zanella", status: "Aberta", inadimplente: true, itens: [it("salgado", 1), it("agua", 1), it("suco", 1)] },
+  { id: "#031", socio: "Marta Weber", status: "Lançada", inadimplente: false, itens: [it("porcao", 1)] },
+];
+const round2 = (v) => Math.round(v * 100) / 100;
+const totalComanda = (c) => c.itens.reduce((s, i) => s + i.qtd * i.preco, 0);
+const qtdComanda = (c) => c.itens.reduce((s, i) => s + i.qtd, 0);
+
+function BarClube({ T, barTab, setBarTab, notify, bar }) {
+  const { estoque, setEstoque, movs, setMovs, comandas, setComandas, faturamentoExtra, setFaturamentoExtra } = bar;
+  const [cart, setCart] = useState([]);
+  const [destino, setDestino] = useState("avulsa");
+  const [novoSocio, setNovoSocio] = useState("");
+  const [expandida, setExpandida] = useState(null);
+
+  const abertas = comandas.filter((c) => c.status === "Aberta");
   const estoqueBaixo = estoque.filter((i) => i.qtd < i.min).length;
-  const produtos = ["Cerveja", "Refrigerante", "Água", "Espetinho", "Porção fritas", "Salgado", "Suco", "Água de coco"];
+  const destinoEf = destino === "avulsa" || destino === "nova" || abertas.some((c) => c.id === destino) ? destino : "avulsa";
+
+  const uso = {};
+  cart.forEach((l) => pdvProd(l.pid).consome.forEach((c) => { uso[c.id] = (uso[c.id] || 0) + c.qtd * l.qtd; }));
+  const maisPossiveis = (p) => Math.floor(Math.min(...p.consome.map((c) => {
+    const e = estoque.find((x) => x.id === c.id);
+    return ((e ? e.qtd : 0) - (uso[c.id] || 0) + 1e-9) / c.qtd;
+  })));
+  const restam = (p) => Math.floor(Math.min(...p.consome.map((c) => { const e = estoque.find((x) => x.id === c.id); return ((e ? e.qtd : 0) + 1e-9) / c.qtd; })));
+  const totalCart = cart.reduce((s, l) => s + l.qtd * pdvProd(l.pid).preco, 0);
+
+  function addCart(pid) {
+    const p = pdvProd(pid);
+    if (maisPossiveis(p) < 1) { notify(p.nome + " sem estoque suficiente", "warn"); return; }
+    setCart((c) => c.some((l) => l.pid === pid) ? c.map((l) => l.pid === pid ? { ...l, qtd: l.qtd + 1 } : l) : [...c, { pid, qtd: 1 }]);
+  }
+  function decCart(pid) {
+    setCart((c) => c.flatMap((l) => l.pid !== pid ? [l] : l.qtd > 1 ? [{ ...l, qtd: l.qtd - 1 }] : []));
+  }
+
+  function finalizar() {
+    if (cart.length === 0) return;
+    if (destinoEf === "nova" && !novoSocio.trim()) return;
+    const linhas = cart.map((l) => ({ pid: l.pid, nome: pdvProd(l.pid).nome, qtd: l.qtd, preco: pdvProd(l.pid).preco }));
+    let alvo = "venda avulsa";
+    if (destinoEf === "nova") {
+      const prox = Math.max(...comandas.map((c) => parseInt(c.id.slice(1), 10))) + 1;
+      const id = "#" + String(prox).padStart(3, "0");
+      setComandas((cs) => [...cs, { id, socio: novoSocio.trim(), status: "Aberta", inadimplente: false, itens: linhas }]);
+      alvo = "comanda " + id;
+    } else if (destinoEf !== "avulsa") {
+      setComandas((cs) => cs.map((c) => {
+        if (c.id !== destinoEf) return c;
+        const itens = [...c.itens];
+        linhas.forEach((l) => { const ix = itens.findIndex((x) => x.pid === l.pid); if (ix >= 0) itens[ix] = { ...itens[ix], qtd: itens[ix].qtd + l.qtd }; else itens.push(l); });
+        return { ...c, itens };
+      }));
+      alvo = "comanda " + destinoEf;
+    }
+    setEstoque((es) => es.map((e) => uso[e.id] ? { ...e, qtd: round2(e.qtd - uso[e.id]) } : e));
+    setMovs((m) => [
+      ...Object.entries(uso).map(([id, q]) => {
+        const e = estoque.find((x) => x.id === Number(id));
+        return { id: Math.random().toString(36).slice(2), hora: "Agora", produto: e.nome, tipo: "Saída", qtd: round2(q), un: e.un, saldo: round2(e.qtd - q), obs: "Venda PDV — " + alvo };
+      }),
+      ...m,
+    ]);
+    setFaturamentoExtra((v) => v + totalCart);
+    notify((destinoEf === "avulsa" ? "Venda recebida" : "Lançado na " + alvo) + " — " + brl(totalCart), "ok");
+    Object.entries(uso).forEach(([id, q]) => {
+      const e = estoque.find((x) => x.id === Number(id));
+      if (e.qtd >= e.min && e.qtd - q < e.min) notify(e.nome + " ficou abaixo do mínimo — repor", "warn");
+    });
+    setCart([]);
+    setNovoSocio("");
+  }
+
+  function fecharComanda(c) {
+    if (c.inadimplente) {
+      setComandas((cs) => cs.map((x) => x.id === c.id ? { ...x, status: "Paga à vista" } : x));
+      notify("Comanda " + c.id + " recebida à vista — " + brl(totalComanda(c)), "ok");
+    } else {
+      setComandas((cs) => cs.map((x) => x.id === c.id ? { ...x, status: "Lançada" } : x));
+      notify("Comanda " + c.id + " lançada na mensalidade de " + c.socio.split(" ")[0] + " — " + brl(totalComanda(c)), "ok");
+    }
+  }
+
   return (
     <div className="view">
       <div className="kpi-grid">
-        <div className="kpi-card"><div className="label">Comandas abertas</div><div className="value"><KpiNumber value={7} /></div></div>
-        <div className="kpi-card"><div className="label">Faturamento do bar hoje</div><div className="value">R$ <KpiNumber value={612} /></div></div>
+        <div className="kpi-card"><div className="label">Comandas abertas</div><div className="value"><KpiNumber value={abertas.length} /></div></div>
+        <div className="kpi-card"><div className="label">Faturamento do bar hoje</div><div className="value">R$ <KpiNumber value={612 + faturamentoExtra} /></div></div>
         <div className="kpi-card"><div className="label">Itens com estoque baixo</div><div className="value"><KpiNumber value={estoqueBaixo} /></div></div>
       </div>
 
@@ -1827,10 +1934,31 @@ function BarClube({ T, barTab, setBarTab, notify }) {
             <table>
               <thead><tr><th>Comanda</th><th>Sócio</th><th>Itens</th><th>Valor</th><th>Status</th><th></th></tr></thead>
               <tbody>
-                <tr><td className="row-name">#032</td><td>Rogério Antunes Silva</td><td>3</td><td>R$ 47,50</td><td><Pill tone="ok" T={T}>Aberta</Pill></td><td className="table-actions"><button onClick={() => notify("Comanda #032 lançada na mensalidade", "ok")}>Fechar e lançar</button></td></tr>
-                <tr><td className="row-name">#033</td><td>João Pedro Bortoluzzi</td><td>5</td><td>R$ 68,00</td><td><Pill tone="ok" T={T}>Aberta</Pill></td><td className="table-actions"><button onClick={() => notify("Comanda #033 lançada na mensalidade", "ok")}>Fechar e lançar</button></td></tr>
-                <tr><td className="row-name">#034</td><td>Fernando Zanella</td><td>2</td><td>R$ 19,00</td><td><Pill tone="warn" T={T}>Aberta</Pill></td><td className="table-actions"><button onClick={() => notify("Sócio inadimplente — cobrar à vista", "warn")}>Fechar e lançar</button></td></tr>
-                <tr><td className="row-name">#031</td><td>Marta Weber</td><td>2</td><td>R$ 22,00</td><td><Pill tone="neutral" T={T}>Lançada</Pill></td><td className="table-actions"><button>Ver</button></td></tr>
+                {comandas.map((c) => {
+                  const aberta = c.status === "Aberta";
+                  return (
+                    <React.Fragment key={c.id}>
+                      <tr>
+                        <td className="row-name">{c.id}</td>
+                        <td>{c.socio}{c.inadimplente && aberta && <div className="row-sub">Sócio com pendência — cobrar à vista</div>}</td>
+                        <td>{qtdComanda(c)}</td>
+                        <td>{brl(totalComanda(c))}</td>
+                        <td><Pill tone={aberta ? (c.inadimplente ? "warn" : "ok") : c.status === "Paga à vista" ? "ok" : "neutral"} T={T}>{c.status === "Lançada" ? "Lançada na mensalidade" : c.status}</Pill></td>
+                        <td className="table-actions">
+                          <button onClick={() => setExpandida(expandida === c.id ? null : c.id)} aria-expanded={expandida === c.id}>{expandida === c.id ? "Ocultar" : "Ver itens"}</button>
+                          {aberta && <button onClick={() => fecharComanda(c)}>{c.inadimplente ? "Receber à vista" : "Fechar e lançar"}</button>}
+                        </td>
+                      </tr>
+                      {expandida === c.id && (
+                        <tr className="comanda-detail"><td colSpan={6}>
+                          <ul className="simple-list">
+                            {c.itens.map((i) => <li key={i.pid}><span className="who">{i.qtd}x {i.nome}</span><span className="meta">{brl(i.qtd * i.preco)}</span></li>)}
+                          </ul>
+                        </td></tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </TableWrap>
@@ -1841,26 +1969,54 @@ function BarClube({ T, barTab, setBarTab, notify }) {
         <div className="grid-2">
           <Card title="Ponto de venda rápido">
             <div className="pdv-grid">
-              {produtos.map((p) => (
-                <button key={p} className="pdv-btn" onClick={() => notify(`${p} adicionado à comanda`, "ok")}>{p}</button>
-              ))}
+              {PDV_PRODUTOS.map((p) => {
+                const possivel = maisPossiveis(p);
+                const total = restam(p);
+                return (
+                  <button key={p.pid} className="pdv-btn" onClick={() => addCart(p.pid)} disabled={possivel < 1} aria-label={p.nome + ", " + brl(p.preco) + (possivel < 1 ? ", esgotado" : "")}>
+                    <span className="pdv-name">{p.nome}</span>
+                    <small className={total <= 5 ? "low" : ""}>{possivel < 1 ? "Esgotado" : brl(p.preco) + " · restam " + total}</small>
+                  </button>
+                );
+              })}
             </div>
           </Card>
-          <Card title="Comanda atual — Mesa avulsa">
-            <ul className="simple-list">
-              <li><span className="who">2x Cerveja</span><span className="meta">R$ 18,00</span></li>
-              <li><span className="who">1x Porção fritas</span><span className="meta">R$ 22,00</span></li>
-              <li><span className="who">1x Água</span><span className="meta">R$ 5,00</span></li>
-            </ul>
-            <div className="kv-list" style={{ marginTop: 10 }}>
-              <div className="kv"><span>Total</span><b>R$ 45,00</b></div>
+          <Card title="Venda atual">
+            {cart.length === 0 ? (
+              <div className="cal-empty"><Coffee size={26} /><div>Nenhum item</div><span>Toque nos produtos para adicionar.</span></div>
+            ) : (
+              <ul className="simple-list">
+                {cart.map((l) => { const p = pdvProd(l.pid); return (
+                  <li key={l.pid}>
+                    <span className="who">{p.nome}</span>
+                    <span className="pdv-step">
+                      <button type="button" onClick={() => decCart(l.pid)} aria-label={"Remover um " + p.nome}><Minus size={13} /></button>
+                      <b>{l.qtd}</b>
+                      <button type="button" onClick={() => addCart(l.pid)} disabled={maisPossiveis(p) < 1} aria-label={"Adicionar um " + p.nome}><Plus size={13} /></button>
+                      <span className="meta" style={{ minWidth: 64, textAlign: "right" }}>{brl(l.qtd * p.preco)}</span>
+                    </span>
+                  </li>
+                ); })}
+              </ul>
+            )}
+            <div className="kv-list" style={{ marginTop: 10 }}><div className="kv"><span>Total</span><b>{brl(totalCart)}</b></div></div>
+            <div className="field" style={{ marginTop: 12 }}>
+              <label htmlFor="pdv-dest">Destino</label>
+              <select id="pdv-dest" value={destinoEf} onChange={(e) => setDestino(e.target.value)}>
+                <option value="avulsa">Venda avulsa — receber agora</option>
+                {abertas.map((c) => <option key={c.id} value={c.id}>Comanda {c.id} — {c.socio}</option>)}
+                <option value="nova">+ Abrir nova comanda…</option>
+              </select>
             </div>
-            <button className="btn-add" style={{ width: "100%", justifyContent: "center", marginTop: 10 }} onClick={() => notify("Comanda vinculada à carteirinha do sócio", "ok")}>Vincular à carteirinha</button>
+            {destinoEf === "nova" && <div className="field"><label htmlFor="pdv-socio">Sócio</label><input id="pdv-socio" value={novoSocio} onChange={(e) => setNovoSocio(e.target.value)} placeholder="Nome do sócio" /></div>}
+            <button className="btn-add" style={{ width: "100%", justifyContent: "center" }} onClick={finalizar} disabled={cart.length === 0 || (destinoEf === "nova" && !novoSocio.trim())}>
+              {destinoEf === "avulsa" ? "Receber e baixar estoque" : "Lançar na comanda e baixar estoque"}
+            </button>
           </Card>
         </div>
       )}
 
-      {barTab === "estoque" && <EstoqueBar T={T} notify={notify} estoque={estoque} setEstoque={setEstoque} />}
+      {barTab === "estoque" && <EstoqueBar T={T} notify={notify} estoque={estoque} setEstoque={setEstoque} movs={movs} setMovs={setMovs} />}
     </div>
   );
 }
@@ -3057,6 +3213,19 @@ tbody tr:hover td:first-child{ box-shadow:inset 3px 0 0 var(--gold); }
 .modal .seg{ display:flex; }
 .modal .seg button{ flex:1; }
 @media (max-width:1080px){ .est-stats{ grid-template-columns:repeat(2,1fr); } }
+
+/* ===== PDV integrado ===== */
+.pdv-btn{ display:flex; flex-direction:column; align-items:center; gap:3px; }
+.pdv-btn small{ font-size:11.5px; font-weight:600; color:var(--text-soft); }
+.pdv-btn small.low{ color:var(--amber); }
+.pdv-btn:disabled{ opacity:.5; cursor:not-allowed; transform:none !important; box-shadow:none !important; border-style:dashed; }
+.pdv-btn:disabled small{ color:var(--red); }
+.pdv-step{ display:inline-flex; align-items:center; gap:8px; }
+.pdv-step button{ width:26px; height:26px; border-radius:50%; border:1px solid var(--border); background:var(--surface-alt); color:var(--text); display:inline-flex; align-items:center; justify-content:center; transition:background .2s, transform .15s; }
+.pdv-step button:hover:not(:disabled){ background:var(--gold-light); transform:scale(1.1); }
+.pdv-step button:disabled{ opacity:.4; cursor:not-allowed; }
+.comanda-detail td{ background:var(--surface-alt); padding:4px 18px 10px !important; }
+.comanda-detail:hover{ background:transparent !important; }
 
 @media (prefers-reduced-motion: reduce){
   .login-card{ transform:none !important; }
