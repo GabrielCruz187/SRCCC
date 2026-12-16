@@ -2528,7 +2528,7 @@ function Config({ T }) {
               <table>
                 <thead><tr><th>Usuário</th><th>Perfil</th><th>Acesso</th></tr></thead>
                 <tbody>
-                  <tr><td>Marisa Costa</td><td>Secretaria</td><td>Sócios, Eventos</td></tr>
+                  <tr><td>Maria Costa</td><td>Secretaria</td><td>Sócios, Eventos</td></tr>
                   <tr><td>Diretoria SRCCC</td><td>Administrador</td><td>Acesso total</td></tr>
                   <tr><td>Financeiro</td><td>Financeiro</td><td>Mensalidades, Relatórios</td></tr>
                   <tr><td>Portaria</td><td>Portaria</td><td>Controle de acesso</td></tr>
